@@ -344,6 +344,18 @@ def format_docendo_weekplans(plans):
     return _ugep
 
 
+def easyiq_event_end(start_dt, end_dt):
+    """Return a usable end for a timed EasyIQ event.
+
+    A missing end, or one that is not after the start, becomes one hour after the
+    start: Home Assistant rejects calendar events with a negative duration, which
+    would otherwise fail the whole config entry setup.
+    """
+    if end_dt is None or end_dt <= start_dt:
+        return start_dt + datetime.timedelta(hours=1)
+    return end_dt
+
+
 def docendo_calendar_events(plans):
     """Return the lessons of Docendo weekplans as calendar events."""
     events = []
@@ -2115,10 +2127,7 @@ class Client:
                                     has_time = not is_all_day and (start_dt.hour != 0 or start_dt.minute != 0 or (end_dt and (end_dt.hour != 0 or end_dt.minute != 0)))
                                     if has_time:
                                         ev_start = start_dt.replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
-                                        if end_dt:
-                                            ev_end = end_dt.replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
-                                        else:
-                                            ev_end = (start_dt + datetime.timedelta(hours=1)).replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
+                                        ev_end = easyiq_event_end(start_dt, end_dt).replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
                                     else:
                                         ev_start = start_dt.date()
                                         if end_dt and end_dt.date() > start_dt.date():
