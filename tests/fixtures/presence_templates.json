@@ -1,0 +1,129 @@
+{
+  "status": {"code": 0, "message": "OK"},
+  "data": {
+    "currentDate": "2026-11-30",
+    "presenceWeekTemplates": [
+      {
+        "institutionProfile": {
+          "profileId": 1000001,
+          "id": 2000001,
+          "institutionCode": "999999",
+          "institutionName": "Testskolen",
+          "role": "child",
+          "name": "Barn Et Testesen",
+          "profilePicture": null,
+          "mainGroup": null,
+          "shortName": "BET",
+          "institutionRole": "middle-late-student",
+          "metadata": "4V"
+        },
+        "dayTemplates": [
+          {
+            "id": 100000001,
+            "dayOfWeek": 3,
+            "byDate": "2026-12-02",
+            "repeatPattern": "weekly",
+            "repeatFromDate": "2026-12-02T00:00:00+00:00",
+            "repeatToDate": null,
+            "isOnVacation": false,
+            "vacation": null,
+            "isPlannedTimesOutsideOpeningHours": false,
+            "isDefaultEntryTime": true,
+            "isDefaultExitTime": false,
+            "activityType": 2,
+            "entryTime": null,
+            "exitTime": "14:30:00",
+            "exitWith": null,
+            "comment": "Går selv til bussen og tager til kor.",
+            "spareTimeActivity": null,
+            "selfDeciderStartTime": null,
+            "selfDeciderEndTime": null
+          },
+          {
+            "id": 100000002,
+            "dayOfWeek": 4,
+            "byDate": "2026-12-03",
+            "repeatPattern": "weekly",
+            "repeatFromDate": "2026-12-03T00:00:00+00:00",
+            "repeatToDate": null,
+            "isOnVacation": false,
+            "vacation": null,
+            "isPlannedTimesOutsideOpeningHours": false,
+            "isDefaultEntryTime": true,
+            "isDefaultExitTime": false,
+            "activityType": 2,
+            "entryTime": null,
+            "exitTime": "16:00:00",
+            "exitWith": null,
+            "comment": "Selvbestemmer",
+            "spareTimeActivity": null,
+            "selfDeciderStartTime": null,
+            "selfDeciderEndTime": null
+          }
+        ]
+      },
+      {
+        "institutionProfile": {
+          "profileId": 1000002,
+          "id": 2000002,
+          "institutionCode": "999999",
+          "institutionName": "Testskolen",
+          "role": "child",
+          "name": "Barn To Testesen",
+          "profilePicture": null,
+          "mainGroup": null,
+          "shortName": "BTT",
+          "institutionRole": "early-student",
+          "metadata": "0V"
+        },
+        "dayTemplates": [
+          {
+            "id": 100000003,
+            "dayOfWeek": 3,
+            "byDate": "2026-12-02",
+            "repeatPattern": "weekly",
+            "repeatFromDate": "2026-11-18T00:00:00+00:00",
+            "repeatToDate": null,
+            "isOnVacation": false,
+            "vacation": null,
+            "isPlannedTimesOutsideOpeningHours": false,
+            "isDefaultEntryTime": true,
+            "isDefaultExitTime": false,
+            "activityType": 0,
+            "entryTime": null,
+            "exitTime": "15:00:00",
+            "exitWith": "Forælder Et (Far)",
+            "comment": null,
+            "spareTimeActivity": null,
+            "selfDeciderStartTime": null,
+            "selfDeciderEndTime": null
+          },
+          {
+            "id": 100000004,
+            "dayOfWeek": 4,
+            "byDate": "2026-12-03",
+            "repeatPattern": "weekly",
+            "repeatFromDate": "2026-12-03T00:00:00+00:00",
+            "repeatToDate": null,
+            "isOnVacation": false,
+            "vacation": null,
+            "isPlannedTimesOutsideOpeningHours": false,
+            "isDefaultEntryTime": true,
+            "isDefaultExitTime": false,
+            "activityType": 0,
+            "entryTime": null,
+            "exitTime": "15:00:00",
+            "exitWith": "Forælder To (Mor)",
+            "comment": null,
+            "spareTimeActivity": null,
+            "selfDeciderStartTime": null,
+            "selfDeciderEndTime": null
+          }
+        ]
+      }
+    ]
+  },
+  "version": 25,
+  "module": "presence",
+  "method": "getPresenceTemplates"
+}
