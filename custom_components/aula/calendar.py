@@ -377,7 +377,7 @@ class CalendarData:
             if c["type"] == "lesson" and self._childid in c["belongsToProfiles"]:
                 event = parseCalendarLesson(c, self._teacher_name_display, self._show_emoji)
                 events.append(event)
-        return events
+        return merge_duplicate_lessons(events)
 
     async def async_get_events(self, hass, start_date, end_date):
         # Run file I/O in executor to avoid blocking the event loop
@@ -396,6 +396,27 @@ class CalendarData:
     def update(self):
         _LOGGER.debug("Updating calendars...")
         self.parseCalendarData(self)
+
+
+def merge_duplicate_lessons(events):
+    """Merge lessons that Aula returns once per teacher (e.g. 2-teacher lessons).
+
+    Entries with identical title, start and end become one event listing all
+    teachers, instead of showing the same lesson several times.
+    """
+    merged = {}
+    for event in events:
+        title, _, teacher = event.summary.rpartition(", ")
+        key = (title, event.start, event.end, event.location)
+        if key not in merged:
+            merged[key] = (event, title, [teacher] if teacher else [])
+        elif teacher and teacher not in merged[key][2]:
+            merged[key][2].append(teacher)
+    result = []
+    for event, title, teachers in merged.values():
+        event.summary = title + ", " + " / ".join(teachers)
+        result.append(event)
+    return result
 
 
 def parseCalendarLesson(lesson, teacher_name_display=TEACHER_NAME_INITIALS, show_emoji=False):
