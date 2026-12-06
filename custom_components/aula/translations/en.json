@@ -39,7 +39,7 @@
         "description": "Configure your Aula integration with MitID.\n\nOnly tick \"MitID for private organisation\" if a regular login is rejected with a message saying your MitID is linked to a private organisation.",
         "title": "Aula MitID Login",
         "data_description": {
-          "mitid_private_organisation": "Only needed if your MitID is linked to a private organisation and a regular login is rejected. Leave it off otherwise."
+          "mitid_private_organisation": "Only needed if your MitID is linked to a private organisation and a regular login is rejected."
         }
       },
       "token_credentials": {

@@ -39,7 +39,7 @@
         "description": "Konfigurer din Aula integration med MitID.\n\nSæt kun hak i \"MitID for privat organisation\", hvis et almindeligt login bliver afvist med beskeden, at dit MitID er tilknyttet en privat organisation.",
         "title": "Aula MitID Login",
         "data_description": {
-          "mitid_private_organisation": "Kun nødvendig, hvis dit MitID er tilknyttet en privat organisation, og et almindeligt login bliver afvist. Lad den stå fra ellers."
+          "mitid_private_organisation": "Kun nødvendig, hvis dit MitID er tilknyttet en privat organisation, og et almindeligt login bliver afvist."
         }
       },
       "token_credentials": {
