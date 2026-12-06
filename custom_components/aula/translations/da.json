@@ -30,6 +30,7 @@
         "data": {
           "mitid_username": "MitID Brugernavn",
           "mitid_use_token": "Brug MitID kodeviser",
+          "mitid_private_organisation": "MitID for privat organisation (Lokalt login)",
           "schoolschedule": "Aktiver skoleskema kalender",
           "ugeplan": "Aktiver ugeplaner",
           "mu_opgaver": "Aktiver opgaver fra Min Uddannelse",

@@ -105,6 +105,7 @@ CONF_MITID_IDENTITY = (
     "mitid_identity"  # Optional, for multiple identity selection (1-based index)
 )
 CONF_MITID_USE_TOKEN = "mitid_use_token"
+CONF_MITID_PRIVATE_ORGANISATION = "mitid_private_organisation"
 AUTH_METHOD_APP = "APP"
 AUTH_METHOD_TOKEN = "TOKEN"
 

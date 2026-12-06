@@ -46,10 +46,9 @@ except ImportError as e:
 
 PRIVATE_ORGANISATION_MESSAGE = (
     "UniLogin refused this MitID identity because it is linked to a private "
-    "organisation (\"privat organisation\"). UniLogin only accepts it through "
-    "\"MitID for privat organisation\" under \"Lokalt login\", which this "
-    "integration does not support. Log in with a MitID identity that is not "
-    "linked to a private organisation (e.g. a different personal MitID)."
+    "organisation (\"privat organisation\"). Enable the option \"MitID for "
+    "privat organisation\" when adding the integration (it logs in through "
+    "\"Lokalt login\" in UniLogin)."
 )
 
 
@@ -94,6 +93,7 @@ class AulaLoginClient:
         timeout: int = 30,
         debug: bool = False,
         verbose: bool = False,
+        private_organisation: bool = False,
     ):
         """
         Initialize the Aula login client.
@@ -106,6 +106,9 @@ class AulaLoginClient:
             timeout: Request timeout in seconds
             debug: Enable debug logging
             verbose: Enable verbose output (default: False)
+            private_organisation: Log in through "MitID for privat organisation"
+                (UniLogin IdP "nemlogin3_privat") instead of the regular MitID IdP.
+                Needed when the MitID identity is linked to a private organisation.
 
         Raises:
             ConfigurationError: If MitID BrowserClient is not available
@@ -149,6 +152,7 @@ class AulaLoginClient:
 
         # URLs from MITM analysis
         self.auth_base_url = "https://login.aula.dk"
+        self.idp = "nemlogin3_privat" if private_organisation else "nemlogin3"
         self.broker_url = "https://broker.unilogin.dk"
         self.app_redirect_uri = "https://app-private.aula.dk"
         self.app_api_base = "https://app-private.aula.dk/api/v22"
@@ -358,7 +362,9 @@ class AulaLoginClient:
 
                 # Try various common parameter names for IdP selection
                 idp_selectors = ["selectedIdp", "idp", "authMethod", "provider"]
-                idp_values = ["nemlogin3", "mitid", "MitID", "nemlogin"]
+                idp_values = [self.idp]
+                if self.idp == "nemlogin3":
+                    idp_values += ["mitid", "MitID", "nemlogin"]
 
                 # Look for existing hidden inputs
                 for inp in main_form.find_all("input"):
@@ -669,7 +675,7 @@ class AulaLoginClient:
 
             # Post to broker endpoint
             broker_response = self.session.post(
-                "https://broker.unilogin.dk/auth/realms/broker/broker/nemlogin3/endpoint",
+                f"https://broker.unilogin.dk/auth/realms/broker/broker/{self.idp}/endpoint",
                 data=params,
                 headers=saml_post_headers,
                 allow_redirects=False,
@@ -856,7 +862,9 @@ class AulaLoginClient:
                             )
 
         if "Location" not in post_broker_response.headers:
-            if _is_private_organisation_page(post_broker_response.text):
+            if _is_private_organisation_page(post_broker_response.text) or (
+                _is_private_organisation_page(response.text)
+            ):
                 raise SAMLError(PRIVATE_ORGANISATION_MESSAGE)
             raise SAMLError(
                 f"No redirect from post-broker-login (status={post_broker_response.status_code})"

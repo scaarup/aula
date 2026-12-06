@@ -30,6 +30,7 @@
         "data": {
           "mitid_username": "MitID Username",
           "mitid_use_token": "Using MitID token device",
+          "mitid_private_organisation": "MitID for private organisation (Local login)",
           "schoolschedule": "Enable school schedule calendar",
           "ugeplan": "Enable weekly plans (ugeplaner)",
           "mu_opgaver": "Enable assignments from Min Uddannelse",

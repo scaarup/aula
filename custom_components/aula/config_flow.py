@@ -27,6 +27,7 @@ from .const import (
     CONF_MITID_TOKEN,
     CONF_AUTH_METHOD,
     CONF_MITID_USE_TOKEN,
+    CONF_MITID_PRIVATE_ORGANISATION,
     CONF_MITID_IDENTITY,
     CONF_ACCESS_TOKEN,
     CONF_REFRESH_TOKEN,
@@ -45,6 +46,7 @@ USER_SCHEMA = vol.Schema(
     {
         vol.Required(CONF_MITID_USERNAME): cv.string,
         vol.Optional(CONF_MITID_USE_TOKEN, default=False): cv.boolean,
+        vol.Optional(CONF_MITID_PRIVATE_ORGANISATION, default=False): cv.boolean,
         vol.Optional(CONF_SCHOOLSCHEDULE, default=True): cv.boolean,
         vol.Optional(CONF_UGEPLAN, default=True): cv.boolean,
         vol.Optional(CONF_MU_OPGAVER, default=True): cv.boolean,
@@ -112,6 +114,9 @@ class AulaCustomConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 CONF_MU_OPGAVER: user_input.get(CONF_MU_OPGAVER, True),
                 CONF_MEETINGS: user_input.get(CONF_MEETINGS, False),
                 CONF_MITID_USE_TOKEN: use_token,
+                CONF_MITID_PRIVATE_ORGANISATION: user_input.get(
+                    CONF_MITID_PRIVATE_ORGANISATION, False
+                ),
             }
 
             if self._feature_flags[CONF_SCHOOLSCHEDULE]:
@@ -197,6 +202,9 @@ class AulaCustomConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 auth_method=self._auth_method,
                 verbose=True,
                 debug=True,
+                private_organisation=self._feature_flags.get(
+                    CONF_MITID_PRIVATE_ORGANISATION, False
+                ),
             )
 
             # Setup session data
@@ -403,6 +411,9 @@ class AulaCustomConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             CONF_UGEPLAN: self._reauth_entry.data.get(CONF_UGEPLAN, True),
             CONF_MU_OPGAVER: self._reauth_entry.data.get(CONF_MU_OPGAVER, True),
             CONF_MEETINGS: self._reauth_entry.data.get(CONF_MEETINGS, False),
+            CONF_MITID_PRIVATE_ORGANISATION: self._reauth_entry.data.get(
+                CONF_MITID_PRIVATE_ORGANISATION, False
+            ),
             CONF_TEACHER_NAME_DISPLAY: resolve_teacher_name_display(self._reauth_entry.data),
             CONF_SCHOOLSCHEDULE_EMOJI: self._reauth_entry.data.get(
                 CONF_SCHOOLSCHEDULE_EMOJI, False
@@ -456,6 +467,9 @@ class AulaCustomConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             CONF_UGEPLAN: self._reauth_entry.data.get(CONF_UGEPLAN, True),
             CONF_MU_OPGAVER: self._reauth_entry.data.get(CONF_MU_OPGAVER, True),
             CONF_MEETINGS: self._reauth_entry.data.get(CONF_MEETINGS, False),
+            CONF_MITID_PRIVATE_ORGANISATION: self._reauth_entry.data.get(
+                CONF_MITID_PRIVATE_ORGANISATION, False
+            ),
             CONF_TEACHER_NAME_DISPLAY: resolve_teacher_name_display(self._reauth_entry.data),
             CONF_SCHOOLSCHEDULE_EMOJI: self._reauth_entry.data.get(
                 CONF_SCHOOLSCHEDULE_EMOJI, False
