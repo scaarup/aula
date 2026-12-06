@@ -36,8 +36,11 @@
           "mu_opgaver": "Enable assignments from Min Uddannelse",
           "meetings": "Enable booked meetings calendar (samtaler)"
         },
-        "description": "Configure your Aula integration with MitID",
-        "title": "Aula MitID Login"
+        "description": "Configure your Aula integration with MitID.\n\nOnly tick \"MitID for private organisation\" if the regular login fails with \"No redirect from post-broker-login\", or UniLogin says you are linked to a private organisation.",
+        "title": "Aula MitID Login",
+        "data_description": {
+          "mitid_private_organisation": "Only needed if your MitID is linked to a private organisation and the regular login is rejected. Leave it off otherwise."
+        }
       },
       "token_credentials": {
         "title": "MitID Token Device",

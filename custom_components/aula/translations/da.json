@@ -36,8 +36,11 @@
           "mu_opgaver": "Aktiver opgaver fra Min Uddannelse",
           "meetings": "Aktiver kalender med bookede samtaler"
         },
-        "description": "Konfigurer din Aula integration med MitID",
-        "title": "Aula MitID Login"
+        "description": "Konfigurer din Aula integration med MitID.\n\nSæt kun hak i \"MitID for privat organisation\", hvis det almindelige login fejler med \"No redirect from post-broker-login\", eller UniLogin skriver, at du er tilknyttet en privat organisation.",
+        "title": "Aula MitID Login",
+        "data_description": {
+          "mitid_private_organisation": "Kun nødvendig, hvis dit MitID er tilknyttet en privat organisation, og det almindelige login bliver afvist. Lad den stå fra ellers."
+        }
       },
       "token_credentials": {
         "title": "MitID Kodeviser",
