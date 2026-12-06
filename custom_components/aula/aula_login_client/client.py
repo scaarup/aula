@@ -44,6 +44,21 @@ except ImportError as e:
     MITID_AVAILABLE = False
 
 
+PRIVATE_ORGANISATION_MESSAGE = (
+    "UniLogin refused this MitID identity because it is linked to a private "
+    "organisation (\"privat organisation\"). UniLogin only accepts it through "
+    "\"MitID for privat organisation\" under \"Lokalt login\", which this "
+    "integration does not support. Log in with a MitID identity that is not "
+    "linked to a private organisation (e.g. a different personal MitID)."
+)
+
+
+def _is_private_organisation_page(html: str) -> bool:
+    """Return True if the UniLogin broker page says the MitID identity belongs
+    to a private organisation and must use "Lokalt login" instead."""
+    return "privat organisation" in (html or "").lower()
+
+
 class AulaLoginClient:
     """
     Main client for Aula platform authentication with MitID integration.
@@ -841,6 +856,8 @@ class AulaLoginClient:
                             )
 
         if "Location" not in post_broker_response.headers:
+            if _is_private_organisation_page(post_broker_response.text):
+                raise SAMLError(PRIVATE_ORGANISATION_MESSAGE)
             raise SAMLError(
                 f"No redirect from post-broker-login (status={post_broker_response.status_code})"
             )
