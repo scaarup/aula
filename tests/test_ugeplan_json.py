@@ -81,3 +81,80 @@ def test_docendo_output():
     assert data is not None and data["sections"]
     assert all(isinstance(s["text"], str) for s in data["sections"])
     assert any("weekday" in s for s in data["sections"])
+
+
+# Meebook: sections built from Meebook's own data (date and subjects per item)
+
+from custom_components.aula.client import meebook_ugeplan_data, ugeplan_data_for
+
+MEEBOOK_PERSON = {
+    "name": "Alma Hansen",
+    "weekPlan": [
+        {
+            "date": "mandag 7. dec.",
+            "tasks": [
+                {"id": 1, "type": "comment", "pill": "billedkunst", "content": "Julesokker. Vi ser 2.As teater."},
+                {"id": 2, "type": "comment", "pill": "Dansk, Matematik", "content": "Stationer\r\nOg mere"},
+            ],
+        },
+        {"date": "tirsdag 8. dec.", "tasks": []},
+        {
+            "date": "onsdag 9. dec.",
+            "tasks": [
+                {"id": 3, "type": "assignment", "pill": "Ingen fag tilknyttet", "title": "Husk bøger"},
+                {"id": 4, "type": "comment", "pill": "Dansk", "content": "Biblioteket. \\n\\nLæs videre."},
+            ],
+        },
+    ],
+}
+
+
+def test_meebook_sections_have_iso_date_weekday_and_subjects():
+    data = meebook_ugeplan_data(MEEBOOK_PERSON, "2026-W50")
+    sections = data["sections"]
+    assert [(s["date"], s["weekday"]) for s in sections] == [
+        ("2026-12-07", 0),
+        ("2026-12-07", 0),
+        ("2026-12-08", 1),
+        ("2026-12-09", 2),
+        ("2026-12-09", 2),
+    ]
+    assert sections[0] == {
+        "heading": "mandag 7. dec.",
+        "weekday": 0,
+        "date": "2026-12-07",
+        "subjects": ["billedkunst"],
+        "text": "Julesokker. Vi ser 2.As teater.",
+    }
+    assert sections[1]["subjects"] == ["Dansk", "Matematik"]
+    assert "<" not in json.dumps(data)
+
+
+def test_meebook_empty_day_and_item_without_subject():
+    sections = meebook_ugeplan_data(MEEBOOK_PERSON, "2026-W50")["sections"]
+    assert sections[2] == {"heading": "tirsdag 8. dec.", "weekday": 1, "date": "2026-12-08", "subjects": [], "text": ""}
+    assert sections[3]["subjects"] == [] and sections[3]["text"] == "Husk bøger"
+
+
+def test_meebook_text_newlines():
+    sections = meebook_ugeplan_data(MEEBOOK_PERSON, "2026-W50")["sections"]
+    assert sections[1]["text"] == "Stationer\nOg mere"
+    assert sections[4]["text"] == "Biblioteket. \n\nLæs videre."
+
+
+def test_meebook_bad_input_gives_none():
+    assert meebook_ugeplan_data(MEEBOOK_PERSON, "bad") is None
+    assert meebook_ugeplan_data({}, "2026-W50") is None
+    assert meebook_ugeplan_data({"weekPlan": [{"date": "?", "tasks": []}]}, "2026-W50") is None
+
+
+def test_ugeplan_data_for_uses_meebook_data_only_for_the_html_it_was_built_from():
+    data = meebook_ugeplan_data(MEEBOOK_PERSON, "2026-W50")
+    html = "<h3>mandag 7. dec.</h3><b>billedkunst</b><br>Julesokker<br><br>"
+    assert ugeplan_data_for(html, (html, data)) is data
+    # Another source has written the plan since: split its HTML instead
+    other = "<h3>Mandag 7/12</h3>Docendo-tekst"
+    assert ugeplan_data_for(other, (html, data))["sections"][0]["text"] == "Docendo-tekst"
+    # No Meebook data at all
+    assert ugeplan_data_for(other)["sections"][0]["heading"] == "Mandag 7/12"
+    assert ugeplan_data_for(None, None) is None

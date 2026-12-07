@@ -133,6 +133,17 @@ The value is empty when there is no plan. How well the sections map to days depe
 how the school's source structures its plan. Plans without headings (Min Uddannelse free
 text) are split at short bold lines such as a subject name, and have no `weekday`. `ugeplan` and `ugeplan_next` are unchanged.
 
+**Meebook:** Meebook delivers its plan structured, so `ugeplan_json` is built from that data instead of splitting the HTML. There is one section per item, and each has a `date` (ISO) and a `subjects` list in addition to `heading`, `weekday` and `text`. `subjects` is empty when the item has no subject. A day without items gets one section with empty text. This makes it possible to match an item to a lesson by its subject:
+
+```yaml
+sections:
+  - heading: "mandag 7. dec."
+    weekday: 0
+    date: "2026-12-07"
+    subjects: ["Dansk"]
+    text: "Vi arbejder i stationer..."
+```
+
 **Docendo:** Docendo returns one weekplan per class. The plan is matched to a child by the
 class shown in Aula (e.g. "4I"), ignoring case, spaces and punctuation. With one child, an
 unmatched plan is still shown; with several children, a plan that matches none of their
