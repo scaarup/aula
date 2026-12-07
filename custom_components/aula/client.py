@@ -151,6 +151,54 @@ def ugeplan_to_data(value):
     return {"sections": sections}
 
 
+def meebook_ugeplan_data(person, week):
+    """Return one Meebook pupil's plan in the ugeplan_json format, or None without days.
+
+    Meebook delivers the plan structured, one list of items per day, but it is stored
+    as HTML in ugeplan. Splitting that HTML loses which subject an item belongs to, so
+    this builds the sections from Meebook's own data instead. There is one section per
+    item, and a day without items gets one section with empty text:
+
+        {"sections": [{"heading": "mandag 7. dec.", "weekday": 0, "date": "2026-12-07",
+                       "subjects": ["Dansk"], "text": "..."}]}
+
+    "week" is an ISO week such as "2026-W50". "date" is derived from it and the
+    weekday in Meebook's day label. "subjects" is a list that is left out when the
+    item has no subject ("Ingen fag tilknyttet"). Literal "\\n" in the text becomes
+    a newline.
+    """
+    try:
+        year, week_number = week.split("-W")
+        year, week_number = int(year), int(week_number)
+    except (AttributeError, ValueError):
+        return None
+    days = person.get("weekPlan") if isinstance(person, dict) else None
+    sections = []
+    for day in days if isinstance(days, list) else []:
+        if not isinstance(day, dict):
+            continue
+        heading = str(day.get("date") or "").strip()
+        first_word = heading.lower().split(" ")[0].strip(".,:")
+        if first_word not in DANISH_WEEKDAYS:
+            continue
+        weekday = DANISH_WEEKDAYS.index(first_word)
+        base = {
+            "heading": heading,
+            "weekday": weekday,
+            "date": datetime.date.fromisocalendar(year, week_number, weekday + 1).isoformat(),
+        }
+        items = [item for item in day.get("tasks") or [] if isinstance(item, dict)]
+        if not items:
+            sections.append({**base, "text": ""})
+        for item in items:
+            text = item.get("title") if item.get("type") == "assignment" else item.get("content")
+            pill = (item.get("pill") or "").strip()
+            subjects = [] if pill in ("", "Ingen fag tilknyttet") else [name.strip() for name in pill.split(",") if name.strip()]
+            text = (text or "").replace("\r\n", "\n").replace("\\n", "\n").strip()
+            sections.append({**base, **({"subjects": subjects} if subjects else {}), "text": text})
+    return {"sections": sections} if sections else None
+
+
 def decode_mu_deeplink(url):
     """Return the MinUddannelse page URL embedded in an opgave "url" field.
 
@@ -432,6 +480,8 @@ class Client:
     presence = {}
     ugep_attr = {}
     ugepnext_attr = {}
+    ugep_meebook_attr = {}
+    ugepnext_meebook_attr = {}
     ugep_events = {}
     mu_opgaver_attr = {}
     mu_opgaver_next_attr = {}
@@ -2237,8 +2287,10 @@ class Client:
                                 name = person["name"]
                             if thisnext == "this":
                                 self.ugep_attr[name] = ugep
+                                self.ugep_meebook_attr[name] = meebook_ugeplan_data(person, week)
                             elif thisnext == "next":
                                 self.ugepnext_attr[name] = ugep
+                                self.ugepnext_meebook_attr[name] = meebook_ugeplan_data(person, week)
 
             now = datetime.datetime.now() + datetime.timedelta(weeks=1)
             thisweek = datetime.datetime.now().strftime("%Y-W%V")

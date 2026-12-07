@@ -245,12 +245,13 @@ class AulaSensor(Entity):
             # The same plans as structured data (JSON-friendly dicts), see ugeplan_to_data.
             # None when the plan is missing or empty.
             first_name = self._child["name"].split()[0]
-            attributes["ugeplan_json"] = ugeplan_to_data(
-                self._client.ugep_attr.get(first_name)
-            )
-            attributes["ugeplan_next_json"] = ugeplan_to_data(
-                self._client.ugepnext_attr.get(first_name)
-            )
+            # Meebook delivers its plan structured, so use that instead of splitting HTML
+            attributes["ugeplan_json"] = self._client.ugep_meebook_attr.get(
+                first_name
+            ) or ugeplan_to_data(self._client.ugep_attr.get(first_name))
+            attributes["ugeplan_next_json"] = self._client.ugepnext_meebook_attr.get(
+                first_name
+            ) or ugeplan_to_data(self._client.ugepnext_attr.get(first_name))
         if self._client.presence[str(self._child["id"])] == 1:
             for attribute in fields:
                 if attribute == "exitTime" and daily_info[attribute] == "23:59:00":
