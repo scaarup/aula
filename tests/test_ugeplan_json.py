@@ -85,7 +85,7 @@ def test_docendo_output():
 
 # Meebook: sections built from Meebook's own data (date and subjects per item)
 
-from custom_components.aula.client import meebook_ugeplan_data, ugeplan_data_for
+from custom_components.aula.client import meebook_ugeplan_data
 
 MEEBOOK_PERSON = {
     "name": "Alma Hansen",
@@ -132,8 +132,8 @@ def test_meebook_sections_have_iso_date_weekday_and_subjects():
 
 def test_meebook_empty_day_and_item_without_subject():
     sections = meebook_ugeplan_data(MEEBOOK_PERSON, "2026-W50")["sections"]
-    assert sections[2] == {"heading": "tirsdag 8. dec.", "weekday": 1, "date": "2026-12-08", "subjects": [], "text": ""}
-    assert sections[3]["subjects"] == [] and sections[3]["text"] == "Husk bøger"
+    assert sections[2] == {"heading": "tirsdag 8. dec.", "weekday": 1, "date": "2026-12-08", "text": ""}
+    assert "subjects" not in sections[3] and sections[3]["text"] == "Husk bøger"
 
 
 def test_meebook_text_newlines():
@@ -146,15 +146,3 @@ def test_meebook_bad_input_gives_none():
     assert meebook_ugeplan_data(MEEBOOK_PERSON, "bad") is None
     assert meebook_ugeplan_data({}, "2026-W50") is None
     assert meebook_ugeplan_data({"weekPlan": [{"date": "?", "tasks": []}]}, "2026-W50") is None
-
-
-def test_ugeplan_data_for_uses_meebook_data_only_for_the_html_it_was_built_from():
-    data = meebook_ugeplan_data(MEEBOOK_PERSON, "2026-W50")
-    html = "<h3>mandag 7. dec.</h3><b>billedkunst</b><br>Julesokker<br><br>"
-    assert ugeplan_data_for(html, (html, data)) is data
-    # Another source has written the plan since: split its HTML instead
-    other = "<h3>Mandag 7/12</h3>Docendo-tekst"
-    assert ugeplan_data_for(other, (html, data))["sections"][0]["text"] == "Docendo-tekst"
-    # No Meebook data at all
-    assert ugeplan_data_for(other)["sections"][0]["heading"] == "Mandag 7/12"
-    assert ugeplan_data_for(None, None) is None

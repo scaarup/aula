@@ -133,7 +133,7 @@ The value is empty when there is no plan. How well the sections map to days depe
 how the school's source structures its plan. Plans without headings (Min Uddannelse free
 text) are split at short bold lines such as a subject name, and have no `weekday`. `ugeplan` and `ugeplan_next` are unchanged.
 
-**Meebook:** Meebook delivers its plan structured, so `ugeplan_json` is built from that data instead of splitting the HTML. There is one section per item, and each has a `date` (ISO) and a `subjects` list in addition to `heading`, `weekday` and `text`. `subjects` is empty when the item has no subject. A day without items gets one section with empty text. This makes it possible to match an item to a lesson by its subject:
+**Meebook:** Meebook delivers its plan structured, so `ugeplan_json` is built from that data instead of splitting the HTML. There is one section per item, and each has a `date` (ISO) and, when the item has a subject, a `subjects` list in addition to `heading`, `weekday` and `text`. `subjects` is left out when the item has no subject. A day without items gets one section with empty text. This makes it possible to match an item to a lesson by its subject:
 
 ```yaml
 sections:

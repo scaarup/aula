@@ -163,8 +163,9 @@ def meebook_ugeplan_data(person, week):
                        "subjects": ["Dansk"], "text": "..."}]}
 
     "week" is an ISO week such as "2026-W50". "date" is derived from it and the
-    weekday in Meebook's day label. "subjects" is a list, empty when the item has no
-    subject ("Ingen fag tilknyttet"). Literal "\\n" in the text becomes a newline.
+    weekday in Meebook's day label. "subjects" is a list that is left out when the
+    item has no subject ("Ingen fag tilknyttet"). Literal "\\n" in the text becomes
+    a newline.
     """
     try:
         year, week_number = week.split("-W")
@@ -188,27 +189,14 @@ def meebook_ugeplan_data(person, week):
         }
         items = [item for item in day.get("tasks") or [] if isinstance(item, dict)]
         if not items:
-            sections.append({**base, "subjects": [], "text": ""})
+            sections.append({**base, "text": ""})
         for item in items:
             text = item.get("title") if item.get("type") == "assignment" else item.get("content")
             pill = (item.get("pill") or "").strip()
             subjects = [] if pill in ("", "Ingen fag tilknyttet") else [name.strip() for name in pill.split(",") if name.strip()]
             text = (text or "").replace("\r\n", "\n").replace("\\n", "\n").strip()
-            sections.append({**base, "subjects": subjects, "text": text})
+            sections.append({**base, **({"subjects": subjects} if subjects else {}), "text": text})
     return {"sections": sections} if sections else None
-
-
-def ugeplan_data_for(value, meebook=None):
-    """Return a child's ugeplan as structured data.
-
-    "meebook" is the (html, data) pair stored when Meebook built the plan. It is used
-    only if "value", the ugeplan HTML now stored for the child, is that same HTML, so
-    a plan written later by another source (for example Docendo) is not mixed with
-    Meebook's. Otherwise the HTML is split, see ugeplan_to_data.
-    """
-    if meebook and meebook[0] == value and meebook[1]:
-        return meebook[1]
-    return ugeplan_to_data(value)
 
 
 def decode_mu_deeplink(url):
@@ -2299,10 +2287,10 @@ class Client:
                                 name = person["name"]
                             if thisnext == "this":
                                 self.ugep_attr[name] = ugep
-                                self.ugep_meebook_attr[name] = (ugep, meebook_ugeplan_data(person, week))
+                                self.ugep_meebook_attr[name] = meebook_ugeplan_data(person, week)
                             elif thisnext == "next":
                                 self.ugepnext_attr[name] = ugep
-                                self.ugepnext_meebook_attr[name] = (ugep, meebook_ugeplan_data(person, week))
+                                self.ugepnext_meebook_attr[name] = meebook_ugeplan_data(person, week)
 
             now = datetime.datetime.now() + datetime.timedelta(weeks=1)
             thisweek = datetime.datetime.now().strftime("%Y-W%V")
