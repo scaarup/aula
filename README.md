@@ -144,6 +144,18 @@ sections:
     text: "Vi arbejder i stationer..."
 ```
 
+**EasyIQ:** EasyIQ SkolePortal (widgets `0001` / `0128` / `0142`) also builds `ugeplan_json` / `ugeplan_next_json` directly from EasyIQ's structured data with `date` (ISO) and `subjects` on scheduled items. When "Generelt om ugen" is visible and non-empty, it is exposed as a top-level `general_note` field (plain text) instead of inside `sections`:
+
+```yaml
+general_note: "Kære forældre..."
+sections:
+  - heading: "Mandag 07/12"
+    weekday: 0
+    date: "2026-12-07"
+    subjects: ["Dansk"]
+    text: "08:00-09:00 Læsning\nBo\nLæs side 4"
+```
+
 **Docendo:** Docendo returns one weekplan per class. The plan is matched to a child by the
 class shown in Aula (e.g. "4I"), ignoring case, spaces and punctuation. With one child, an
 unmatched plan is still shown; with several children, a plan that matches none of their
