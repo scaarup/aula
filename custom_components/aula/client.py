@@ -480,6 +480,232 @@ def is_ugeplan_all_day(value):
     return value == 1
 
 
+def is_easyiq_visible(value):
+    """Return True unless an EasyIQ item or weekly letter explicitly sets IsVisible false."""
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes")
+    return bool(value)
+
+
+def easyiq_candidate_widgets(widgets):
+    """Return installed EasyIQ widget IDs in preference order."""
+    return [widget for widget in EASYIQ_WIDGETS if widget in widgets]
+
+
+def _child_institution_code(child):
+    if not isinstance(child, dict):
+        return ""
+    profile_code = (child.get("institutionProfile") or {}).get("institutionCode")
+    code = profile_code if profile_code is not None else child.get("institutionCode")
+    return str(code).strip() if code is not None else ""
+
+
+def easyiq_child_scope(children, child_userid, fallback_institutions, fallback_child_userids):
+    """Scope EasyIQ institution and child filter headers to one child's institution."""
+    target_uid = str(child_userid)
+    target_inst = ""
+    for child in children or ():
+        if isinstance(child, dict) and str(child.get("userId", "")) == target_uid:
+            target_inst = _child_institution_code(child)
+            if target_inst:
+                break
+    if not target_inst:
+        return (
+            [str(inst) for inst in (fallback_institutions or ())],
+            [str(uid) for uid in (fallback_child_userids or ())],
+        )
+    scoped_uids = []
+    for child in children or ():
+        if not isinstance(child, dict) or _child_institution_code(child) != target_inst:
+            continue
+        uid = str(child.get("userId", "")).strip()
+        if uid and uid not in scoped_uids:
+            scoped_uids.append(uid)
+    if not scoped_uids:
+        scoped_uids = [target_uid]
+    return [target_inst], scoped_uids
+
+
+def _parse_easyiq_dt(dt_str):
+    if not dt_str or not isinstance(dt_str, str):
+        return None
+    clean_str = dt_str.split("+")[0].split("Z")[0].split(".")[0].replace("T", " ").strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y/%m/%d %H:%M", "%Y-%m-%d", "%Y/%m/%d"):
+        try:
+            return datetime.datetime.strptime(clean_str, fmt)
+        except ValueError:
+            pass
+    return None
+
+
+def _parse_easyiq_skoleportal_event(item):
+    """Normalize one EasyIQ SkolePortal event dict for HTML rendering and calendar events."""
+    course = (item.get("CoursesDisplay") or "").strip()
+    raw_title = (
+        item.get("Title")
+        or item.get("title")
+        or item.get("subject")
+        or item.get("Subject")
+        or item.get("name")
+        or item.get("Name")
+        or ""
+    ).strip()
+    desc = (
+        item.get("Description")
+        or item.get("description")
+        or item.get("text")
+        or item.get("Text")
+        or item.get("content")
+        or item.get("Content")
+        or ""
+    ).strip()
+    is_notice = not course
+    description_title = extract_ugeplan_title(desc)
+    title = (
+        raw_title
+        or (extract_ugeplan_notice_title(desc) if is_notice else description_title)
+        or course
+        or "Ugeplan"
+    )
+    owner = (
+        item.get("OwnerName")
+        or item.get("ownername")
+        or item.get("ownerName")
+        or item.get("teacher")
+        or item.get("Teacher")
+        or ""
+    ).strip()
+    start_str = (
+        item.get("StartTime")
+        or item.get("start")
+        or item.get("Start")
+        or item.get("startDate")
+        or item.get("startDateTime")
+    )
+    end_str = (
+        item.get("EndTime")
+        or item.get("end")
+        or item.get("End")
+        or item.get("endDate")
+        or item.get("endDateTime")
+    )
+    return {
+        "is_notice": is_notice,
+        "title": title,
+        "desc": desc,
+        "owner": owner,
+        "start_dt": _parse_easyiq_dt(start_str),
+        "end_dt": _parse_easyiq_dt(end_str),
+        "is_all_day": is_ugeplan_all_day(item.get("IsAllDay")) or is_notice,
+    }
+
+
+def _format_easyiq_skoleportal_html(parsed_items, week, weekly_letter_html):
+    """Render sanitized EasyIQ SkolePortal weekplan HTML."""
+    days = ["Mandag", "Tirsdag", "Onsdag", "Torsdag", "Fredag", "Lørdag", "Søndag"]
+    week_num_str = week.split("-W")[-1] if "-W" in week else week
+    _ugep = f"<h2>Uge {week_num_str}</h2>"
+    if weekly_letter_html:
+        _ugep += f"<h3>Generelt om ugen</h3>{weekly_letter_html}"
+
+    events_by_day = {}
+    important_notes = []
+    for ev in parsed_items:
+        start_dt, end_dt = ev["start_dt"], ev["end_dt"]
+        if start_dt and not ev["is_notice"]:
+            day_name = days[start_dt.weekday()]
+            time_str = start_dt.strftime("%H:%M") + (f"-{end_dt.strftime('%H:%M')}" if end_dt else "")
+            events_by_day.setdefault((start_dt.date(), day_name), []).append({
+                "time": time_str,
+                "title": ev["title"] or ev["owner"],
+                "desc": ev["desc"],
+                "owner": ev["owner"] if ev["title"] else "",
+            })
+        elif ev["title"] or ev["desc"]:
+            important_notes.append({"title": ev["title"], "desc": ev["desc"], "owner": ev["owner"]})
+
+    if important_notes:
+        _ugep += "<h3>Vigtig information</h3>"
+        for note in important_notes:
+            if note["title"]:
+                _ugep += f"<br><b>{note['title']}</b>"
+            if note["owner"]:
+                _ugep += f" (<i>{note['owner']}</i>)"
+            if note["title"] or note["owner"]:
+                _ugep += "<br>"
+            if note["desc"]:
+                clean_desc = sanitize_html(note["desc"])
+                if clean_desc:
+                    _ugep += f"{clean_desc}<br>"
+
+    if events_by_day:
+        for (day_date, day_name), day_events in sorted(events_by_day.items(), key=lambda x: x[0][0]):
+            _ugep += f"<br><h3>{day_name} {day_date.strftime('%d/%m')}</h3>"
+            for ev in day_events:
+                _ugep += f"<b>{ev['time']} {ev['title']}</b><br>"
+                if ev["owner"]:
+                    _ugep += f"<i>{ev['owner']}</i><br>"
+                if ev["desc"]:
+                    clean_desc = sanitize_html(ev["desc"])
+                    if clean_desc:
+                        _ugep += f"{clean_desc}<br>"
+    return _ugep
+
+
+def _easyiq_skoleportal_calendar_events(parsed_items, week, weekly_letter_text):
+    """Build Home Assistant CalendarEvent entries for EasyIQ SkolePortal items."""
+    try:
+        y, w = week.split("-W")
+        monday_date = datetime.date.fromisocalendar(int(y), int(w), 1)
+    except Exception:
+        monday_date = datetime.date.today()
+
+    events = []
+    for ev in parsed_items:
+        raw_desc = ev["desc"]
+        item_desc = (
+            html.unescape(BeautifulSoup(raw_desc, "html.parser").get_text(separator=" ")).strip()
+            if raw_desc
+            else ""
+        )
+        summary = ev["title"]
+        if ev["owner"] and ev["owner"] != ev["title"]:
+            summary += f" ({ev['owner']})"
+        summary = summary or "Ugeplan"
+
+        start_dt, end_dt = ev["start_dt"], ev["end_dt"]
+        if start_dt:
+            has_time = not ev["is_all_day"] and (
+                start_dt.hour != 0
+                or start_dt.minute != 0
+                or (end_dt and (end_dt.hour != 0 or end_dt.minute != 0))
+            )
+            if has_time:
+                ev_start = start_dt.replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
+                ev_end = easyiq_event_end(start_dt, end_dt).replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
+            else:
+                ev_start = start_dt.date()
+                ev_end = (end_dt.date() if end_dt and end_dt.date() > start_dt.date() else start_dt.date()) + datetime.timedelta(days=1)
+        else:
+            ev_start = monday_date
+            ev_end = monday_date + datetime.timedelta(days=1)
+
+        events.append(CalendarEvent(summary=summary, start=ev_start, end=ev_end, description=item_desc or None))
+
+    if weekly_letter_text:
+        events.append(
+            CalendarEvent(
+                summary="Generelt om ugen",
+                start=monday_date,
+                end=monday_date + datetime.timedelta(days=5),
+                description=weekly_letter_text,
+            )
+        )
+    return events
+
+
 class Client:
     huskeliste = {}
     presence = {}
@@ -1502,6 +1728,370 @@ class Client:
             if first_name in self._docendo_children:
                 self.ugep_events[first_name] = events
 
+    def _update_easyiq_legacy_child_weekplan(
+        self,
+        child_userid,
+        first_name,
+        week,
+        thisnext,
+        guardian,
+        csrf_token,
+        token,
+        child_inst_codes,
+    ):
+        """Fetch and store one child's weekplan from the legacy EasyIQ API.
+
+        Returns True on a valid response; returns False without overwriting any
+        cached weekplan on HTTP, JSON, or schema errors.
+        """
+        easyiq_legacy_headers = {
+            "x-aula-institutionfilter": child_inst_codes[0] if child_inst_codes else "",
+            "x-aula-userprofile": "guardian",
+            "Authorization": token,
+            "accept": "application/json",
+            "origin": "https://www.aula.dk",
+            "referer": "https://www.aula.dk/",
+            "authority": "api.easyiqcloud.dk",
+        }
+        if csrf_token:
+            easyiq_legacy_headers["csrfp-token"] = csrf_token
+
+        _LOGGER.debug("EasyIQ legacy headers " + str(easyiq_legacy_headers))
+        post_data = {
+            "sessionId": guardian,
+            "currentWeekNr": week,
+            "userProfile": "guardian",
+            "institutionFilter": child_inst_codes,
+            "childFilter": [child_userid],
+        }
+        _LOGGER.debug("EasyIQ legacy post data " + str(post_data))
+        try:
+            ugeplaner = requests.post(
+                EASYIQ_API + "/weekplaninfo",
+                json=post_data,
+                headers=easyiq_legacy_headers,
+                verify=True,
+                timeout=10,
+            )
+            _LOGGER.debug("EasyIQ legacy response " + str(ugeplaner.text))
+            if ugeplaner.status_code != 200:
+                _LOGGER.debug(
+                    "EasyIQ legacy returned HTTP %s for %s",
+                    ugeplaner.status_code,
+                    first_name,
+                )
+                return False
+            legacy_json = ugeplaner.json()
+        except (requests.RequestException, ValueError) as err:
+            _LOGGER.debug("EasyIQ legacy API call failed for %s: %s", first_name, err)
+            return False
+
+        events = legacy_json.get("Events") if isinstance(legacy_json, dict) else None
+        if not isinstance(events, list):
+            _LOGGER.debug("EasyIQ legacy response missing Events list for %s", first_name)
+            return False
+
+        week_num = week.split("-W")[1] if "-W" in week else week
+        _ugep = "<h2> Uge " + week_num + "</h2>"
+        days = ["Mandag", "Tirsdag", "Onsdag", "Torsdag", "Fredag", "Lørdag", "Søndag"]
+
+        def find_day(date):
+            day, month, year = (int(i) for i in date.split(" "))
+            return days[datetime.date(year, month, day).weekday()]
+
+        def is_correct_format(date_string, date_fmt):
+            try:
+                datetime.datetime.strptime(date_string, date_fmt)
+                return True
+            except ValueError:
+                _LOGGER.debug("Could not parse timestamp: " + str(date_string))
+                return False
+
+        try:
+            for item in events:
+                if is_correct_format(item["start"], "%Y/%m/%d %H:%M"):
+                    _LOGGER.debug("No Event")
+                    start_datetime = datetime.datetime.strptime(item["start"], "%Y/%m/%d %H:%M")
+                    end_datetime = datetime.datetime.strptime(item["end"], "%Y/%m/%d %H:%M")
+                    if start_datetime.date() == end_datetime.date():
+                        formatted_day = find_day(start_datetime.strftime("%d %m %Y"))
+                        formatted_start = start_datetime.strftime(" %H:%M")
+                        formatted_end = end_datetime.strftime("- %H:%M")
+                        dresult = f"{formatted_day} {formatted_start} {formatted_end}"
+                    else:
+                        formatted_start = find_day(start_datetime.strftime("%d %m %Y"))
+                        formatted_end = find_day(end_datetime.strftime("%d %m %Y"))
+                        dresult = f"{formatted_start} {formatted_end}"
+                    _ugep = _ugep + "<br><b>" + dresult + "</b><br>"
+                    if item["itemType"] == "5":
+                        _ugep = _ugep + "<br><b>" + str(item["title"]) + "</b><br>"
+                    else:
+                        _ugep = _ugep + "<br><b>" + str(item["ownername"]) + "</b><br>"
+                    _ugep = _ugep + str(item["description"]) + "<br>"
+                else:
+                    _LOGGER.debug("None")
+        except KeyError:
+            _LOGGER.debug("None")
+
+        if thisnext == "this":
+            self.ugep_attr[first_name] = _ugep
+        elif thisnext == "next":
+            self.ugepnext_attr[first_name] = _ugep
+        _LOGGER.debug("EasyIQ legacy result: " + str(_ugep))
+        return True
+
+    def _update_easyiq_child_weekplan(
+        self,
+        child_userid,
+        first_name,
+        week,
+        thisnext,
+        guardian,
+        csrf_token,
+        target_date,
+        easyiq_widgets,
+    ):
+        """Fetch and store one child's EasyIQ weekplan, trying candidate widgets in order."""
+        child_inst_codes, scoped_child_userids = easyiq_child_scope(
+            getattr(self, "_children", []),
+            child_userid,
+            getattr(self, "_institutionProfiles", []),
+            getattr(self, "_childuserids", []),
+        )
+        if not hasattr(self, "easyiq_login_ids"):
+            self.easyiq_login_ids = {}
+
+        for easyiq_widget in easyiq_widgets:
+            _LOGGER.debug("In the EasyIQ flow using widget %s for %s", easyiq_widget, first_name)
+            token = self.get_token(easyiq_widget)
+            if not token:
+                continue
+
+            easyiq_session = requests.Session()
+            easyiq_headers = {
+                "Authorization": token,
+                "Referer": "https://skoleportal.easyiqcloud.dk/UgeplanWidget",
+                "Origin": "https://skoleportal.easyiqcloud.dk",
+                "X-UserProfile": "guardian",
+                "X-Login": guardian,
+                "X-InstitutionFilter": ",".join(child_inst_codes),
+                "X-ChildFilter": ",".join(scoped_child_userids),
+                "X-Child": str(child_userid),
+                "X-WidgetInstanceId": str(uuid.uuid4()),
+                "X-Requested-With": "XMLHttpRequest",
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/plain, */*",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36",
+            }
+            if csrf_token:
+                easyiq_headers["csrfp-token"] = csrf_token
+
+            login_id = None
+            activity_filter = None
+            events_list = []
+            weekly_letter_html = None
+            weekly_letter_text = None
+            skoleportal_success = False
+            skoleportal_auth_response = False
+            child_mismatch = False
+
+            try:
+                # 1. Access UgeplanWidget page to initialize session
+                easyiq_session.get(
+                    EASYIQ_SKOLEPORTAL_API + "/UgeplanWidget",
+                    headers=easyiq_headers,
+                    params={"token": token.removeprefix("Bearer ").strip()},
+                    verify=True,
+                    timeout=10,
+                )
+
+                # 2. Authenticate user to get child loginId
+                auth_resp = easyiq_session.post(
+                    EASYIQ_SKOLEPORTAL_API + "/Aula/AuthenticateAulaUser",
+                    headers={
+                        **easyiq_headers,
+                        "Content-Length": "0",
+                    },
+                    verify=True,
+                    timeout=10,
+                )
+                _LOGGER.debug(
+                    "EasyIQ Skoleportal Auth status %s for %s: %r",
+                    auth_resp.status_code,
+                    first_name,
+                    auth_resp.text[:500],
+                )
+
+                if auth_resp.status_code == 200:
+                    try:
+                        auth_json = auth_resp.json()
+                        if isinstance(auth_json, dict):
+                            skoleportal_auth_response = True
+                            auth_child = auth_json.get("child") or auth_json.get("Child")
+                            candidate_login_id = (
+                                auth_json.get("loginId")
+                                or auth_json.get("LoginId")
+                                or auth_json.get("id")
+                                or auth_json.get("Id")
+                            )
+                            if auth_child and str(auth_child) != str(child_userid):
+                                child_mismatch = True
+                                _LOGGER.info(
+                                    "EasyIQ Ugeplan is unavailable for child %s; response belongs to child %s",
+                                    child_userid,
+                                    auth_child,
+                                )
+                            else:
+                                login_id = candidate_login_id
+                                if login_id:
+                                    self.easyiq_login_ids[str(child_userid)] = str(login_id)
+                                activity_filter = auth_json.get("activityFilter") or auth_json.get("ActivityFilter")
+                                _LOGGER.debug(
+                                    "Extracted EasyIQ loginId=%s for %s (child=%s)",
+                                    login_id,
+                                    first_name,
+                                    child_userid,
+                                )
+                        else:
+                            _LOGGER.debug(
+                                "EasyIQ Auth response is not a dict for %s: %r",
+                                first_name,
+                                auth_resp.text[:200],
+                            )
+                    except Exception as json_e:
+                        _LOGGER.debug(
+                            "Could not parse auth_json for %s: %s (text: %r)",
+                            first_name,
+                            json_e,
+                            auth_resp.text[:200],
+                        )
+
+                if login_id:
+                    params = {
+                        "loginId": str(login_id),
+                        "date": target_date,
+                        "courseFilter": "-1",
+                        "textFilter": "",
+                        "ownWeekPlan": "false",
+                    }
+                    if activity_filter:
+                        params["activityFilter"] = str(activity_filter)
+
+                    events_resp = easyiq_session.get(
+                        EASYIQ_SKOLEPORTAL_API + "/Calendar/CalendarGetWeekplanEvents",
+                        headers=easyiq_headers,
+                        params=params,
+                        verify=True,
+                        timeout=10,
+                    )
+                    _LOGGER.debug(
+                        "EasyIQ Skoleportal events status %s for %s (loginId=%s): %r",
+                        events_resp.status_code,
+                        first_name,
+                        login_id,
+                        events_resp.text[:500],
+                    )
+
+                    if events_resp.status_code == 200:
+                        try:
+                            raw_events = events_resp.json()
+                            skoleportal_success = True
+                            if isinstance(raw_events, list):
+                                events_list = raw_events
+                            elif isinstance(raw_events, dict):
+                                events_list = (
+                                    raw_events.get("Events")
+                                    or raw_events.get("events")
+                                    or raw_events.get("data")
+                                    or raw_events.get("items")
+                                    or raw_events.get("WeekPlan")
+                                    or []
+                                )
+                        except Exception as json_e:
+                            _LOGGER.debug(
+                                "Could not parse events JSON for %s: %s (text: %r)",
+                                first_name,
+                                json_e,
+                                events_resp.text[:200],
+                            )
+                    else:
+                        _LOGGER.debug(
+                            "EasyIQ Skoleportal returned non-200 response for %s: %r",
+                            first_name,
+                            events_resp.text[:200],
+                        )
+
+                    # 4. "Generelt om ugen": the teachers' weekly letter, a separate call.
+                    try:
+                        letter_resp = easyiq_session.get(
+                            EASYIQ_SKOLEPORTAL_API + "/Calendar/WeekPlan",
+                            headers=easyiq_headers,
+                            params={
+                                "loginId": str(login_id),
+                                "activityFilter": str(activity_filter or ""),
+                                "date": target_date,
+                            },
+                            verify=True,
+                            timeout=10,
+                        )
+                        if letter_resp.status_code == 200:
+                            weekly_letter_html, weekly_letter_text = parse_easyiq_weekly_letter(letter_resp.json())
+                        else:
+                            _LOGGER.debug(
+                                "EasyIQ weekly letter returned %s for %s",
+                                letter_resp.status_code,
+                                first_name,
+                            )
+                    except Exception as letter_e:
+                        _LOGGER.debug(
+                            "Could not fetch EasyIQ weekly letter for %s: %s",
+                            first_name,
+                            letter_e,
+                        )
+            except Exception as err:
+                _LOGGER.warning("EasyIQ Skoleportal API call failed for %s: %s", first_name, err)
+
+            if skoleportal_success:
+                parsed_items = [
+                    _parse_easyiq_skoleportal_event(item)
+                    for item in events_list
+                    if isinstance(item, dict) and is_easyiq_visible(item.get("IsVisible", True))
+                ]
+                _ugep = _format_easyiq_skoleportal_html(parsed_items, week, weekly_letter_html)
+
+                if thisnext == "this":
+                    self.ugep_attr[first_name] = _ugep
+                elif thisnext == "next":
+                    self.ugepnext_attr[first_name] = _ugep
+
+                if first_name not in self.ugep_events or thisnext == "this":
+                    self.ugep_events[first_name] = []
+
+                self.ugep_events[first_name].extend(
+                    _easyiq_skoleportal_calendar_events(parsed_items, week, weekly_letter_text)
+                )
+                _LOGGER.debug("EasyIQ Skoleportal result for %s: %s", first_name, _ugep)
+                return True
+
+            if skoleportal_auth_response:
+                if child_mismatch:
+                    continue
+                return False
+
+            if self._update_easyiq_legacy_child_weekplan(
+                child_userid,
+                first_name,
+                week,
+                thisnext,
+                guardian,
+                csrf_token,
+                token,
+                child_inst_codes,
+            ):
+                return True
+
+        return False
+
     def _ensure_valid_token(self):
         """Ensure we have a valid access token, refresh if needed.
 
@@ -1998,461 +2588,26 @@ class Client:
                     except:
                         _LOGGER.debug("Cannot fetch ugeplaner, so setting as empty")
                         _LOGGER.debug("ugeplaner response " + str(ugeplaner.text))
-                easyiq_widget = next(
-                    (widget for widget in EASYIQ_WIDGETS if widget in self.widgets),
-                    None,
-                )
-                if easyiq_widget is not None:
-                    import calendar
-
-                    _LOGGER.debug(f"In the EasyIQ flow using widget {easyiq_widget}")
-                    token = self.get_token(easyiq_widget)
+                easyiq_widgets = easyiq_candidate_widgets(self.widgets)
+                if easyiq_widgets:
                     csrf_token = self._get_csrf_token()
-
                     try:
                         year, week_num = week.split("-W")
                         target_date = datetime.date.fromisocalendar(int(year), int(week_num), 1).strftime("%Y-%m-%dT00:00:00")
                     except Exception:
                         target_date = datetime.datetime.now().strftime("%Y-%m-%dT00:00:00")
 
-                    def parse_dt(dt_str):
-                        if not dt_str or not isinstance(dt_str, str):
-                            return None
-                        clean_str = dt_str.split("+")[0].split("Z")[0].split(".")[0].replace("T", " ").strip()
-                        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y/%m/%d %H:%M", "%Y-%m-%d", "%Y/%m/%d"):
-                            try:
-                                return datetime.datetime.strptime(clean_str, fmt)
-                            except ValueError:
-                                pass
-                        return None
-
-                    days = ["Mandag", "Tirsdag", "Onsdag", "Torsdag", "Fredag", "Lørdag", "Søndag"]
-
-                    def extract_json_key(data, keys):
-                        """Recursively search a JSON dict/list for any key matching candidate list."""
-                        if isinstance(data, dict):
-                            for k, v in data.items():
-                                if k.lower() in [target.lower() for target in keys] and v is not None and str(v).strip() != "":
-                                    return v
-                                res = extract_json_key(v, keys)
-                                if res is not None:
-                                    return res
-                        elif isinstance(data, list):
-                            for item in data:
-                                res = extract_json_key(item, keys)
-                                if res is not None:
-                                    return res
-                        return None
-
                     for child_userid, first_name in self._childrenFirstNamesAndUserIDs.items():
-                        easyiq_session = requests.Session()
-                        easyiq_headers = {
-                            "Authorization": token,
-                            "Referer": "https://skoleportal.easyiqcloud.dk/UgeplanWidget",
-                            "Origin": "https://skoleportal.easyiqcloud.dk",
-                            "X-UserProfile": "guardian",
-                            "X-Login": guardian,
-                            "X-InstitutionFilter": ",".join(self._institutionProfiles),
-                            "X-ChildFilter": ",".join(self._childuserids),
-                            "X-Child": str(child_userid),
-                            "X-WidgetInstanceId": str(uuid.uuid4()),
-                            "X-Requested-With": "XMLHttpRequest",
-                            "Content-Type": "application/json",
-                            "Accept": "application/json, text/plain, */*",
-                            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36",
-                        }
-                        if csrf_token:
-                            easyiq_headers["csrfp-token"] = csrf_token
-
-                        login_id = None
-                        activity_filter = None
-                        events_list = []
-                        weekly_letter_html = None
-                        weekly_letter_text = None
-                        skoleportal_success = False
-                        skoleportal_auth_response = False
-
-                        try:
-                            # 1. Access UgeplanWidget page to initialize session
-                            easyiq_session.get(
-                                EASYIQ_SKOLEPORTAL_API + "/UgeplanWidget",
-                                headers=easyiq_headers,
-                                params={
-                                    "token": token.removeprefix("Bearer ").strip()
-                                },
-                                verify=True,
-                                timeout=10,
-                            )
-
-                            # 2. Authenticate user to get child loginId
-                            auth_resp = easyiq_session.post(
-                                EASYIQ_SKOLEPORTAL_API + "/Aula/AuthenticateAulaUser",
-                                headers={
-                                    **easyiq_headers,
-                                    "Content-Length": "0",
-                                },
-                                verify=True,
-                                timeout=10,
-                            )
-                            _LOGGER.debug("EasyIQ Skoleportal Auth status %s for %s: %r", auth_resp.status_code, first_name, auth_resp.text[:500])
-
-                            if auth_resp.status_code == 200:
-                                try:
-                                    auth_json = auth_resp.json()
-                                    if isinstance(auth_json, dict):
-                                        skoleportal_auth_response = True
-                                        auth_child = auth_json.get("child") or auth_json.get("Child")
-                                        candidate_login_id = auth_json.get("loginId") or auth_json.get("LoginId") or auth_json.get("id") or auth_json.get("Id")
-                                        if auth_child and str(auth_child) != str(child_userid):
-                                            _LOGGER.info(
-                                                "EasyIQ Ugeplan is unavailable for child %s; response belongs to child %s",
-                                                child_userid,
-                                                auth_child,
-                                            )
-                                        else:
-                                            login_id = candidate_login_id
-                                            if login_id:
-                                                self.easyiq_login_ids[str(child_userid)] = str(login_id)
-                                            activity_filter = auth_json.get("activityFilter") or auth_json.get("ActivityFilter")
-                                            _LOGGER.debug("Extracted EasyIQ loginId=%s for %s (child=%s)", login_id, first_name, child_userid)
-                                    else:
-                                        _LOGGER.debug("EasyIQ Auth response is not a dict for %s: %r", first_name, auth_resp.text[:200])
-                                except Exception as json_e:
-                                    _LOGGER.debug("Could not parse auth_json for %s: %s (text: %r)", first_name, json_e, auth_resp.text[:200])
-
-                            if login_id:
-                                params = {
-                                    "loginId": str(login_id),
-                                    "date": target_date,
-                                    "courseFilter": "-1",
-                                    "textFilter": "",
-                                    "ownWeekPlan": "false",
-                                }
-                                if activity_filter:
-                                    params["activityFilter"] = str(activity_filter)
-
-                                events_resp = easyiq_session.get(
-                                    EASYIQ_SKOLEPORTAL_API + "/Calendar/CalendarGetWeekplanEvents",
-                                    headers=easyiq_headers,
-                                    params=params,
-                                    verify=True,
-                                    timeout=10,
-                                )
-                                _LOGGER.debug("EasyIQ Skoleportal events status %s for %s (loginId=%s): %r", events_resp.status_code, first_name, login_id, events_resp.text[:500])
-
-                                if events_resp.status_code == 200:
-                                    try:
-                                        raw_events = events_resp.json()
-                                        skoleportal_success = True
-                                        if isinstance(raw_events, list):
-                                            events_list = raw_events
-                                        elif isinstance(raw_events, dict):
-                                            events_list = (
-                                                raw_events.get("Events")
-                                                or raw_events.get("events")
-                                                or raw_events.get("data")
-                                                or raw_events.get("items")
-                                                or raw_events.get("WeekPlan")
-                                                or []
-                                            )
-                                    except Exception as json_e:
-                                        _LOGGER.debug("Could not parse events JSON for %s: %s (text: %r)", first_name, json_e, events_resp.text[:200])
-                                else:
-                                    _LOGGER.debug("EasyIQ Skoleportal returned non-200 response for %s: %r", first_name, events_resp.text[:200])
-
-                                # 4. "Generelt om ugen": the teachers' weekly letter, a separate call.
-                                try:
-                                    letter_resp = easyiq_session.get(
-                                        EASYIQ_SKOLEPORTAL_API + "/Calendar/WeekPlan",
-                                        headers=easyiq_headers,
-                                        params={
-                                            "loginId": str(login_id),
-                                            "activityFilter": "",
-                                            "date": target_date,
-                                        },
-                                        verify=True,
-                                        timeout=10,
-                                    )
-                                    if letter_resp.status_code == 200:
-                                        weekly_letter_html, weekly_letter_text = parse_easyiq_weekly_letter(letter_resp.json())
-                                    else:
-                                        _LOGGER.debug("EasyIQ weekly letter returned %s for %s", letter_resp.status_code, first_name)
-                                except Exception as letter_e:
-                                    _LOGGER.debug("Could not fetch EasyIQ weekly letter for %s: %s", first_name, letter_e)
-                        except Exception as err:
-                            _LOGGER.warning("EasyIQ Skoleportal API call failed for %s: %s", first_name, err)
-
-                        if skoleportal_success:
-                            week_num_str = week.split("-W")[-1] if "-W" in week else week
-                            _ugep = f"<h2>Uge {week_num_str}</h2>"
-                            if weekly_letter_html:
-                                _ugep += f"<h3>Generelt om ugen</h3>{weekly_letter_html}"
-
-                            events_by_day = {}
-                            important_notes = []
-
-                            for item in events_list:
-                                if not isinstance(item, dict):
-                                    continue
-                                course = (item.get("CoursesDisplay") or "").strip()
-                                raw_title = (item.get("Title") or item.get("title") or item.get("subject") or item.get("Subject") or item.get("name") or item.get("Name") or "").strip()
-                                desc = (item.get("Description") or item.get("description") or item.get("text") or item.get("Text") or item.get("content") or item.get("Content") or "").strip()
-                                description_title = extract_ugeplan_title(desc)
-                                is_notice = not course
-                                title = (
-                                    raw_title
-                                    or (extract_ugeplan_notice_title(desc) if is_notice else description_title)
-                                    or course
-                                    or "Ugeplan"
-                                )
-                                owner = (item.get("OwnerName") or item.get("ownername") or item.get("ownerName") or item.get("teacher") or item.get("Teacher") or "").strip()
-                                start_str = item.get("StartTime") or item.get("start") or item.get("Start") or item.get("startDate") or item.get("startDateTime")
-                                end_str = item.get("EndTime") or item.get("end") or item.get("End") or item.get("endDate") or item.get("endDateTime")
-
-                                start_dt = parse_dt(start_str)
-                                end_dt = parse_dt(end_str)
-
-                                if start_dt and not is_notice:
-                                    day_name = days[start_dt.weekday()]
-                                    day_date = start_dt.date()
-                                    time_str = start_dt.strftime("%H:%M")
-                                    if end_dt:
-                                        time_str += f"-{end_dt.strftime('%H:%M')}"
-                                    
-                                    day_key = (day_date, day_name)
-                                    if day_key not in events_by_day:
-                                        events_by_day[day_key] = []
-                                    events_by_day[day_key].append({
-                                        "time": time_str,
-                                        "title": title or owner,
-                                        "desc": desc,
-                                        "owner": owner if title else "",
-                                    })
-                                elif title or desc:
-                                    important_notes.append({"title": title, "desc": desc, "owner": owner})
-
-                            if important_notes:
-                                _ugep += "<h3>Vigtig information</h3>"
-                                for note in important_notes:
-                                    if note["title"]:
-                                        _ugep += f"<br><b>{note['title']}</b>"
-                                    if note["owner"]:
-                                        _ugep += f" (<i>{note['owner']}</i>)"
-                                    if note["title"] or note["owner"]:
-                                        _ugep += "<br>"
-                                    if note["desc"]:
-                                        clean_desc = sanitize_html(note["desc"])
-                                        if clean_desc:
-                                            _ugep += f"{clean_desc}<br>"
-
-                            if events_by_day:
-                                for (day_date, day_name), day_events in sorted(events_by_day.items(), key=lambda x: x[0][0]):
-                                    _ugep += f"<br><h3>{day_name} {day_date.strftime('%d/%m')}</h3>"
-                                    for ev in day_events:
-                                        _ugep += f"<b>{ev['time']} {ev['title']}</b><br>"
-                                        if ev["owner"]:
-                                            _ugep += f"<i>{ev['owner']}</i><br>"
-                                        if ev["desc"]:
-                                            clean_desc = sanitize_html(ev["desc"])
-                                            if clean_desc:
-                                                _ugep += f"{clean_desc}<br>"
-
-                            if thisnext == "this":
-                                self.ugep_attr[first_name] = _ugep
-                            elif thisnext == "next":
-                                self.ugepnext_attr[first_name] = _ugep
-
-                            if first_name not in self.ugep_events or thisnext == "this":
-                                self.ugep_events[first_name] = []
-
-                            for item in events_list:
-                                if not isinstance(item, dict):
-                                    continue
-                                course = (item.get("CoursesDisplay") or "").strip()
-                                raw_title = (item.get("Title") or item.get("title") or item.get("subject") or item.get("Subject") or item.get("name") or item.get("Name") or "").strip()
-                                raw_desc = (item.get("Description") or item.get("description") or item.get("text") or item.get("Text") or item.get("content") or item.get("Content") or "").strip()
-                                item_desc = html.unescape(BeautifulSoup(raw_desc, "html.parser").get_text(separator=" ")).strip() if raw_desc else ""
-                                description_title = extract_ugeplan_title(raw_desc)
-                                is_notice = not course
-                                item_title = (
-                                    raw_title
-                                    or (extract_ugeplan_notice_title(raw_desc) if is_notice else description_title)
-                                    or course
-                                    or "Ugeplan"
-                                )
-                                item_owner = (item.get("OwnerName") or item.get("ownername") or item.get("ownerName") or item.get("teacher") or item.get("Teacher") or "").strip()
-                                start_str = item.get("StartTime") or item.get("start") or item.get("Start") or item.get("startDate") or item.get("startDateTime")
-                                end_str = item.get("EndTime") or item.get("end") or item.get("End") or item.get("endDate") or item.get("endDateTime")
-
-                                start_dt = parse_dt(start_str)
-                                end_dt = parse_dt(end_str)
-                                is_all_day = is_ugeplan_all_day(item.get("IsAllDay")) or is_notice
-
-                                summary = item_title
-                                if item_owner and item_owner != item_title:
-                                    summary += f" ({item_owner})"
-                                if not summary:
-                                    summary = "Ugeplan"
-
-                                if start_dt:
-                                    has_time = not is_all_day and (start_dt.hour != 0 or start_dt.minute != 0 or (end_dt and (end_dt.hour != 0 or end_dt.minute != 0)))
-                                    if has_time:
-                                        ev_start = start_dt.replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
-                                        ev_end = easyiq_event_end(start_dt, end_dt).replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
-                                    else:
-                                        ev_start = start_dt.date()
-                                        if end_dt and end_dt.date() > start_dt.date():
-                                            ev_end = end_dt.date() + datetime.timedelta(days=1)
-                                        else:
-                                            ev_end = start_dt.date() + datetime.timedelta(days=1)
-                                else:
-                                    try:
-                                        y, w = week.split("-W")
-                                        m_date = datetime.date.fromisocalendar(int(y), int(w), 1)
-                                    except Exception:
-                                        m_date = datetime.date.today()
-                                    ev_start = m_date
-                                    ev_end = m_date + datetime.timedelta(days=1)
-
-                                self.ugep_events[first_name].append(
-                                    CalendarEvent(
-                                        summary=summary,
-                                        start=ev_start,
-                                        end=ev_end,
-                                        description=item_desc or None,
-                                    )
-                                )
-                            if weekly_letter_text:
-                                try:
-                                    y, w = week.split("-W")
-                                    letter_monday = datetime.date.fromisocalendar(int(y), int(w), 1)
-                                except Exception:
-                                    letter_monday = datetime.date.today()
-                                self.ugep_events[first_name].append(
-                                    CalendarEvent(
-                                        summary="Generelt om ugen",
-                                        start=letter_monday,
-                                        end=letter_monday + datetime.timedelta(days=5),
-                                        description=weekly_letter_text,
-                                    )
-                                )
-                            _LOGGER.debug("EasyIQ Skoleportal result for %s: %s", first_name, _ugep)
-                        elif not skoleportal_auth_response:
-                            # 2. Fallback to legacy EasyIQ API
-                            easyiq_legacy_headers = {
-                                "x-aula-institutionfilter": str(self._institutionProfiles[0]),
-                                "x-aula-userprofile": "guardian",
-                                "Authorization": token,
-                                "accept": "application/json",
-                                "origin": "https://www.aula.dk",
-                                "referer": "https://www.aula.dk/",
-                                "authority": "api.easyiqcloud.dk",
-                            }
-                            if csrf_token:
-                                easyiq_legacy_headers["csrfp-token"] = csrf_token
-
-                            _LOGGER.debug("EasyIQ legacy headers " + str(easyiq_legacy_headers))
-                            post_data = {
-                                "sessionId": guardian,
-                                "currentWeekNr": week,
-                                "userProfile": "guardian",
-                                "institutionFilter": self._institutionProfiles,
-                                "childFilter": [child_userid],
-                            }
-                            _LOGGER.debug("EasyIQ legacy post data " + str(post_data))
-                            ugeplaner = requests.post(
-                                EASYIQ_API + "/weekplaninfo",
-                                json=post_data,
-                                headers=easyiq_legacy_headers,
-                                verify=True,
-                            )
-                            _LOGGER.debug(
-                                "EasyIQ legacy response " + str(ugeplaner.text)
-                            )
-                            _ugep = (
-                                "<h2>"
-                                + " Uge "
-                                + week.split("-W")[1]
-                                + "</h2>"
-                            )
-
-                            def findDay(date):
-                                day, month, year = (int(i) for i in date.split(" "))
-                                dayNumber = calendar.weekday(year, month, day)
-                                days = [
-                                    "Mandag",
-                                    "Tirsdag",
-                                    "Onsdag",
-                                    "Torsdag",
-                                    "Fredag",
-                                    "Lørdag",
-                                    "Søndag",
-                                ]
-                                return days[dayNumber]
-
-                            def is_correct_format(date_string, format):
-                                try:
-                                    datetime.datetime.strptime(date_string, format)
-                                    return True
-                                except ValueError:
-                                    _LOGGER.debug(
-                                        "Could not parse timestamp: " + str(date_string)
-                                    )
-                                    return False
-
-                            try:
-                                for i in ugeplaner.json()["Events"]:
-                                    if is_correct_format(i["start"], "%Y/%m/%d %H:%M"):
-                                        _LOGGER.debug("No Event")
-                                        start_datetime = datetime.datetime.strptime(
-                                            i["start"], "%Y/%m/%d %H:%M"
-                                        )
-                                        end_datetime = datetime.datetime.strptime(
-                                            i["end"], "%Y/%m/%d %H:%M"
-                                        )
-                                        if start_datetime.date() == end_datetime.date():
-                                            formatted_day = findDay(
-                                                start_datetime.strftime("%d %m %Y")
-                                            )
-                                            formatted_start = start_datetime.strftime(
-                                                " %H:%M"
-                                            )
-                                            formatted_end = end_datetime.strftime("- %H:%M")
-                                            dresult = f"{formatted_day} {formatted_start} {formatted_end}"
-                                        else:
-                                            formatted_start = findDay(
-                                                start_datetime.strftime("%d %m %Y")
-                                            )
-                                            formatted_end = findDay(
-                                                end_datetime.strftime("%d %m %Y")
-                                            )
-                                            dresult = f"{formatted_start} {formatted_end}"
-                                        _ugep = _ugep + "<br><b>" + dresult + "</b><br>"
-                                        if i["itemType"] == "5":
-                                            _ugep = (
-                                                _ugep
-                                                + "<br><b>"
-                                                + str(i["title"])
-                                                + "</b><br>"
-                                            )
-                                        else:
-                                            _ugep = (
-                                                _ugep
-                                                + "<br><b>"
-                                                + str(i["ownername"])
-                                                + "</b><br>"
-                                            )
-                                        _ugep = _ugep + str(i["description"]) + "<br>"
-                                    else:
-                                        _LOGGER.debug("None")
-                            except KeyError:
-                                _LOGGER.debug("None")
-
-                            if thisnext == "this":
-                                self.ugep_attr[first_name] = _ugep
-                            elif thisnext == "next":
-                                self.ugepnext_attr[first_name] = _ugep
-                            _LOGGER.debug("EasyIQ legacy result: " + str(_ugep))
+                        self._update_easyiq_child_weekplan(
+                            child_userid,
+                            first_name,
+                            week,
+                            thisnext,
+                            guardian,
+                            csrf_token,
+                            target_date,
+                            easyiq_widgets,
+                        )
 
                 if "0062" in self.widgets:
                     _LOGGER.debug("In the Huskelisten flow...")
