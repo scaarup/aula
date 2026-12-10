@@ -199,6 +199,200 @@ def meebook_ugeplan_data(person, week):
     return {"sections": sections} if sections else None
 
 
+def _is_easyiq_visible(value):
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "yes")
+    return bool(value)
+
+
+def _parse_easyiq_dt(dt_str):
+    if not dt_str or not isinstance(dt_str, str):
+        return None
+    clean_str = dt_str.split("+")[0].split("Z")[0].split(".")[0].replace("T", " ").strip()
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y/%m/%d %H:%M", "%Y-%m-%d", "%Y/%m/%d"):
+        try:
+            return datetime.datetime.strptime(clean_str, fmt)
+        except ValueError:
+            pass
+    return None
+
+
+def _easyiq_html_to_text(value):
+    clean_html = sanitize_html(value)
+    if not clean_html:
+        return ""
+    soup = BeautifulSoup(clean_html, "html.parser")
+    buf = []
+    for tok in _html_tokens(soup, bold_headings=False):
+        if tok[0] == "heading":
+            buf.extend(["\n", tok[2], "\n"])
+        elif tok[0] == "break":
+            buf.append("\n")
+        else:
+            buf.append(tok[1])
+    return _clean_lines(buf)
+
+
+def _easyiq_plain(value):
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if not text:
+        return ""
+    if "<" in text or "&" in text:
+        return _easyiq_html_to_text(text)
+    return " ".join(text.split())
+
+
+def easyiq_ugeplan_data(events, weekly_letter=None):
+    """Return one EasyIQ pupil's plan in the ugeplan_json format, or None when empty.
+
+    Builds structured sections directly from EasyIQ SkolePortal events and places
+    "Generelt om ugen" (when visible and non-empty) in a top-level ``general_note``
+    field instead of inside ``sections``.
+    """
+    general_note = None
+    if isinstance(weekly_letter, dict):
+        _, general_note = parse_easyiq_weekly_letter(weekly_letter)
+    elif isinstance(weekly_letter, str):
+        general_note = _easyiq_html_to_text(weekly_letter) or None
+
+    if isinstance(events, dict):
+        raw_list = (
+            events.get("Events")
+            or events.get("events")
+            or events.get("data")
+            or events.get("items")
+            or events.get("WeekPlan")
+            or []
+        )
+    elif isinstance(events, list):
+        raw_list = events
+    else:
+        raw_list = []
+
+    notice_sections = []
+    day_items = []
+
+    for item in raw_list:
+        if not isinstance(item, dict) or not _is_easyiq_visible(item.get("IsVisible", True)):
+            continue
+        course = _easyiq_plain(item.get("CoursesDisplay") or "")
+        raw_title = _easyiq_plain(
+            item.get("Title")
+            or item.get("title")
+            or item.get("subject")
+            or item.get("Subject")
+            or item.get("name")
+            or item.get("Name")
+            or ""
+        )
+        raw_desc = (
+            item.get("Description")
+            or item.get("description")
+            or item.get("text")
+            or item.get("Text")
+            or item.get("content")
+            or item.get("Content")
+            or ""
+        )
+        if not isinstance(raw_desc, str):
+            raw_desc = ""
+        raw_desc = raw_desc.strip()
+        desc_text = _easyiq_html_to_text(raw_desc)
+        is_notice = not course
+        extracted_title = _easyiq_plain(
+            extract_ugeplan_notice_title(raw_desc) if is_notice else extract_ugeplan_title(raw_desc)
+        )
+        title = raw_title or extracted_title or course
+        owner = _easyiq_plain(
+            item.get("OwnerName")
+            or item.get("ownername")
+            or item.get("ownerName")
+            or item.get("teacher")
+            or item.get("Teacher")
+            or ""
+        )
+        start_dt = _parse_easyiq_dt(
+            item.get("StartTime")
+            or item.get("start")
+            or item.get("Start")
+            or item.get("startDate")
+            or item.get("startDateTime")
+        )
+        end_dt = _parse_easyiq_dt(
+            item.get("EndTime")
+            or item.get("end")
+            or item.get("End")
+            or item.get("endDate")
+            or item.get("endDateTime")
+        )
+        is_all_day = is_ugeplan_all_day(item.get("IsAllDay"))
+
+        if start_dt and not is_notice:
+            weekday = start_dt.weekday()
+            heading = f"{DANISH_WEEKDAYS[weekday].capitalize()} {start_dt.strftime('%d/%m')}"
+            subjects = [s.strip() for s in course.split(",") if s.strip()]
+            has_time = not is_all_day and (
+                start_dt.hour != 0
+                or start_dt.minute != 0
+                or (end_dt is not None and (end_dt.hour != 0 or end_dt.minute != 0))
+            )
+            if has_time:
+                time_str = (
+                    f"{start_dt.strftime('%H:%M')}-{end_dt.strftime('%H:%M')}"
+                    if end_dt
+                    else start_dt.strftime("%H:%M")
+                )
+            else:
+                time_str = ""
+
+            lines = []
+            header = f"{time_str} {title or owner}".strip()
+            if header:
+                lines.append(header)
+            if owner and title and owner != title:
+                lines.append(owner)
+            if desc_text and desc_text != title:
+                lines.append(desc_text)
+
+            section = {
+                "heading": heading,
+                "weekday": weekday,
+                "date": start_dt.date().isoformat(),
+                **({"subjects": subjects} if subjects else {}),
+                "text": "\n".join(lines),
+            }
+            day_items.append(((start_dt, end_dt or start_dt), section))
+        elif raw_title or desc_text:
+            notice_title = title or "Ugeplan"
+            lines = []
+            if notice_title and owner and owner != notice_title:
+                lines.append(f"{notice_title} ({owner})")
+            elif notice_title or owner:
+                lines.append(notice_title or owner)
+            if desc_text and desc_text != notice_title:
+                lines.append(desc_text)
+
+            notice = {
+                "heading": "Vigtig information",
+                **({"date": start_dt.date().isoformat()} if start_dt else {}),
+                "text": "\n".join(lines),
+            }
+            notice_sections.append(notice)
+
+    sections = notice_sections + [sec for _, sec in sorted(day_items, key=lambda x: x[0])]
+    if not sections and not general_note:
+        return None
+    result = {}
+    if general_note:
+        result["general_note"] = general_note
+    result["sections"] = sections
+    return result
+
+
 def decode_mu_deeplink(url):
     """Return the MinUddannelse page URL embedded in an opgave "url" field.
 
@@ -467,6 +661,45 @@ def docendo_calendar_events(plans):
     return events
 
 
+def parse_easyiq_weekly_letter(payload):
+    """Return (html, text) for EasyIQ SkolePortal's "Generelt om ugen" weekly letter.
+
+    The payload comes from GET /Calendar/WeekPlan. Its shape is
+    {"Show", "Text", "IsVisible", "Beskrivelse", "WeekPlans": [{"ActivityName", "Text",
+    "IsVisible", "Beskrivelse"}, ...]}. Text is HTML. Only visible, non-empty texts are used.
+    Returns (None, None) when there is no letter.
+    """
+    if not isinstance(payload, dict):
+        return None, None
+    parts = []
+
+    def _add(item):
+        if not isinstance(item, dict):
+            return
+        visible = item.get("IsVisible", True)
+        if isinstance(visible, str):
+            visible = visible.strip().lower() in ("true", "1", "yes")
+        text = sanitize_html((item.get("Text") or "").strip())
+        if visible and text:
+            parts.append(text)
+
+    _add(payload)
+    for week_plan in payload.get("WeekPlans") or []:
+        _add(week_plan)
+    if not parts:
+        return None, None
+    plain = []
+    for part in parts:
+        soup = BeautifulSoup(part, "html.parser")
+        for br in soup.find_all("br"):
+            br.replace_with("\n")
+        lines = [p.get_text().replace("\xa0", " ").strip() for p in soup.find_all(["p", "li", "div"])] or [
+            soup.get_text().replace("\xa0", " ").strip()
+        ]
+        plain.append("\n".join(line for line in lines if line))
+    return "".join(parts), "\n\n".join(p for p in plain if p) or None
+
+
 def is_ugeplan_all_day(value):
     if isinstance(value, bool):
         return value
@@ -482,6 +715,8 @@ class Client:
     ugepnext_attr = {}
     ugep_meebook_attr = {}
     ugepnext_meebook_attr = {}
+    ugep_easyiq_attr = {}
+    ugepnext_easyiq_attr = {}
     ugep_events = {}
     mu_opgaver_attr = {}
     mu_opgaver_next_attr = {}
@@ -572,6 +807,8 @@ class Client:
         self._session = None
         self.unread_messages = unread_messages
         self.easyiq_login_ids = {}
+        self.ugep_easyiq_attr = {}
+        self.ugepnext_easyiq_attr = {}
 
     def _get_access_token_param(self):
         if self._tokens and "access_token" in self._tokens:
@@ -1726,6 +1963,7 @@ class Client:
                         login_id = None
                         activity_filter = None
                         events_list = []
+                        weekly_letter_payload = None
                         skoleportal_success = False
                         skoleportal_auth_response = False
 
@@ -1816,6 +2054,25 @@ class Client:
                                         _LOGGER.debug("Could not parse events JSON for %s: %s (text: %r)", first_name, json_e, events_resp.text[:200])
                                 else:
                                     _LOGGER.debug("EasyIQ Skoleportal returned non-200 response for %s: %r", first_name, events_resp.text[:200])
+
+                                try:
+                                    letter_resp = easyiq_session.get(
+                                        EASYIQ_SKOLEPORTAL_API + "/Calendar/WeekPlan",
+                                        headers=easyiq_headers,
+                                        params={
+                                            "loginId": str(login_id),
+                                            "activityFilter": str(activity_filter or ""),
+                                            "date": target_date,
+                                        },
+                                        verify=True,
+                                        timeout=10,
+                                    )
+                                    if letter_resp.status_code == 200:
+                                        weekly_letter_payload = letter_resp.json()
+                                    else:
+                                        _LOGGER.debug("EasyIQ weekly letter returned %s for %s", letter_resp.status_code, first_name)
+                                except Exception as letter_e:
+                                    _LOGGER.debug("Could not fetch EasyIQ weekly letter for %s: %s", first_name, letter_e)
                         except Exception as err:
                             _LOGGER.warning("EasyIQ Skoleportal API call failed for %s: %s", first_name, err)
 
@@ -1888,10 +2145,13 @@ class Client:
                                         if ev["desc"]:
                                             _ugep += f"{ev['desc']}<br>"
 
+                            easyiq_data = easyiq_ugeplan_data(events_list, weekly_letter_payload)
                             if thisnext == "this":
                                 self.ugep_attr[first_name] = _ugep
+                                self.ugep_easyiq_attr[first_name] = easyiq_data
                             elif thisnext == "next":
                                 self.ugepnext_attr[first_name] = _ugep
+                                self.ugepnext_easyiq_attr[first_name] = easyiq_data
 
                             if first_name not in self.ugep_events or thisnext == "this":
                                 self.ugep_events[first_name] = []
