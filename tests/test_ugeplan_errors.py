@@ -74,9 +74,9 @@ def _empty_body():
 def test_easyiq_legacy_empty_body(caplog):
     client = _client()
     assert _update(client, return_value=_empty_body()) is True
-    assert client.ugep_attr["Own"].startswith("<h2> Uge ")
-    assert client.ugepnext_attr["Own"].startswith("<h2> Uge ")
-    assert "Could not read the EasyIQ ugeplan for Own (HTTP 200)" in caplog.text
+    assert "Own" not in client.ugep_attr
+    assert "Own" not in client.ugepnext_attr
+    assert "non-JSON response for Own; keeping previous ugeplan" in caplog.text
 
 
 @pytest.mark.parametrize("body", [{}, {"Events": None}])
@@ -86,10 +86,17 @@ def test_easyiq_legacy_unexpected_json(body):
     assert _update(_client(), return_value=response) is True
 
 
+def test_easyiq_legacy_failure_keeps_previous_ugeplan():
+    client = _client()
+    client.ugep_attr["Own"] = "previous"
+    assert _update(client, return_value=_empty_body()) is True
+    assert client.ugep_attr["Own"] == "previous"
+
+
 def test_easyiq_legacy_network_error(caplog):
     error = requests.exceptions.ReadTimeout("Read timed out")
     assert _update(_client(), side_effect=error) is True
-    assert "Could not fetch the EasyIQ ugeplan for Own" in caplog.text
+    assert "EasyIQ legacy API call failed for Own" in caplog.text
 
 
 def test_other_ugeplan_failure_is_logged_for_both_weeks(caplog):
