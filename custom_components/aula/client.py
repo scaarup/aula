@@ -2360,12 +2360,21 @@ class Client:
                                 "childFilter": [child_userid],
                             }
                             _LOGGER.debug("EasyIQ legacy post data " + str(post_data))
-                            ugeplaner = requests.post(
-                                EASYIQ_API + "/weekplaninfo",
-                                json=post_data,
-                                headers=easyiq_legacy_headers,
-                                verify=True,
-                            )
+                            try:
+                                ugeplaner = requests.post(
+                                    EASYIQ_API + "/weekplaninfo",
+                                    json=post_data,
+                                    headers=easyiq_legacy_headers,
+                                    verify=True,
+                                    timeout=10,
+                                )
+                            except requests.RequestException as err:
+                                _LOGGER.warning(
+                                    "Could not fetch the EasyIQ ugeplan for %s: %s",
+                                    first_name,
+                                    err,
+                                )
+                                continue
                             _LOGGER.debug(
                                 "EasyIQ legacy response " + str(ugeplaner.text)
                             )
@@ -2445,8 +2454,14 @@ class Client:
                                         _ugep = _ugep + str(i["description"]) + "<br>"
                                     else:
                                         _LOGGER.debug("None")
-                            except KeyError:
-                                _LOGGER.debug("None")
+                            except (KeyError, TypeError, ValueError) as err:
+                                # ValueError covers an empty or non-JSON body
+                                _LOGGER.warning(
+                                    "Could not read the EasyIQ ugeplan for %s (HTTP %s): %s",
+                                    first_name,
+                                    ugeplaner.status_code,
+                                    err,
+                                )
 
                             if thisnext == "this":
                                 self.ugep_attr[first_name] = _ugep
@@ -2673,8 +2688,15 @@ class Client:
             now = datetime.datetime.now() + datetime.timedelta(weeks=1)
             thisweek = datetime.datetime.now().strftime("%G-W%V")
             nextweek = now.strftime("%G-W%V")
-            ugeplan(thisweek, "this")
-            ugeplan(nextweek, "next")
+            # A broken weekly plan source must not stop the rest of the update,
+            # as that would make the whole integration fail to set up.
+            for week, thisnext in ((thisweek, "this"), (nextweek, "next")):
+                try:
+                    ugeplan(week, thisnext)
+                except Exception:
+                    _LOGGER.warning(
+                        "Could not fetch ugeplaner for week %s", week, exc_info=True
+                    )
             if DOCENDO_WIDGET in self.widgets:
                 self.update_docendo_weekplans(thisweek, nextweek)
             # _LOGGER.debug("End result of ugeplan object: "+str(self.ugep_attr))
