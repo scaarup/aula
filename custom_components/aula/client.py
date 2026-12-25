@@ -1907,7 +1907,7 @@ class Client:
 
         _LOGGER.debug("EasyIQ legacy response " + str(ugeplaner.text))
         if getattr(ugeplaner, "status_code", 200) != 200:
-            _LOGGER.debug(
+            _LOGGER.warning(
                 "EasyIQ legacy API returned HTTP %s for %s; keeping previous ugeplan",
                 ugeplaner.status_code,
                 first_name,
@@ -1917,7 +1917,7 @@ class Client:
         try:
             payload = ugeplaner.json()
         except ValueError:
-            _LOGGER.debug(
+            _LOGGER.warning(
                 "EasyIQ legacy API returned non-JSON response for %s; keeping previous ugeplan",
                 first_name,
             )
@@ -1925,7 +1925,7 @@ class Client:
 
         events = payload.get("Events") if isinstance(payload, dict) else None
         if not isinstance(events, list):
-            _LOGGER.debug(
+            _LOGGER.warning(
                 "EasyIQ legacy API response had no Events list for %s; keeping previous ugeplan",
                 first_name,
             )
@@ -3010,8 +3010,15 @@ class Client:
             now = datetime.datetime.now() + datetime.timedelta(weeks=1)
             thisweek = datetime.datetime.now().strftime("%G-W%V")
             nextweek = now.strftime("%G-W%V")
-            ugeplan(thisweek, "this")
-            ugeplan(nextweek, "next")
+            # A broken weekly plan source must not stop the rest of the update,
+            # as that would make the whole integration fail to set up.
+            for week, thisnext in ((thisweek, "this"), (nextweek, "next")):
+                try:
+                    ugeplan(week, thisnext)
+                except Exception:
+                    _LOGGER.warning(
+                        "Could not fetch ugeplaner for week %s", week, exc_info=True
+                    )
             if DOCENDO_WIDGET in self.widgets:
                 self.update_docendo_weekplans(thisweek, nextweek)
             # _LOGGER.debug("End result of ugeplan object: "+str(self.ugep_attr))
